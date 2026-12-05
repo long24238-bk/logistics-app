@@ -211,12 +211,134 @@
     sec.innerHTML = '<h2>일별 미입력 기사님</h2>' + body;
   }
 
+  /* ---------- 4) 운행 내역: 날짜(일별)로 거르기 ---------- */
+  // 기사님 선택 옆에 [날짜 ‹ 선택 ›]를 넣고, 고른 날짜의 줄만 보이게 합니다.
+  // 줄을 눌러 고치기·지우기는 그대로 되고, 위·아래 합계와 요약도 그날 기준으로 바뀝니다.
+  var selDay = ''; // 고른 날짜 표시글 (예: '12/05 (토)'), '' = 전체 날짜
+
+  // colspan을 고려해 n번째 열에 해당하는 칸 찾기
+  function cellAtCol(tr, col) {
+    var pos = 0;
+    for (var i = 0; i < tr.children.length; i++) {
+      var c = tr.children[i], span = c.colSpan || 1;
+      if (col < pos + span) return c;
+      pos += span;
+    }
+    return null;
+  }
+
+  function dayFilter() {
+    var flt = document.getElementById('flt');
+    var table = document.querySelector('#view table.tbl');
+    if (!flt || !table) return;
+    var body = table.querySelector('tbody');
+    var rows = body ? Array.prototype.slice.call(body.children) : [];
+    var headRows = table.querySelectorAll('thead tr');
+    var head = headRows[headRows.length - 1];
+    if (!head) return;
+    var names = Array.prototype.map.call(head.children, function (th) { return th.textContent.trim(); });
+    var iTrips = names.indexOf('횟수'), iAmt = names.indexOf('정산액');
+    if (iTrips < 0 || iAmt < 0) return;
+
+    // 날짜 목록 (표에 있는 순서대로, 건수 포함)
+    var days = [], count = {};
+    rows.forEach(function (tr) {
+      var d = tr.children[0] ? tr.children[0].textContent.trim() : '';
+      if (!d) return;
+      if (!count[d]) { count[d] = 0; days.push(d); }
+      count[d]++;
+    });
+    if (selDay && !count[selDay]) selDay = '';
+
+    // 날짜 선택 칸 만들기 (기사님 선택 옆)
+    var box = document.getElementById('rkDayBox');
+    var sig = days.map(function (d) { return d + count[d]; }).join('|');
+    if (!box || box.getAttribute('data-sig') !== sig) {
+      if (box) box.remove();
+      box = document.createElement('label');
+      box.id = 'rkDayBox';
+      box.setAttribute('data-sig', sig);
+      box.style.cssText = 'flex:0 0 auto;width:auto';
+      var opts = '<option value="">전체 날짜</option>' + days.map(function (d) {
+        return '<option value="' + esc(d) + '">' + esc(d) + ' · ' + count[d] + '건</option>';
+      }).join('');
+      // '기사님' 칸과 같은 모양: 위에 제목, 아래에 [‹ 선택 ›]
+      box.innerHTML = '날짜' +
+        '<div style="display:flex;align-items:center;gap:6px">' +
+        '<button type="button" class="btn" id="rkDayPrev" title="이전 날짜">‹</button>' +
+        '<select id="rkDay" style="width:auto;min-width:190px">' + opts + '</select>' +
+        '<button type="button" class="btn" id="rkDayNext" title="다음 날짜">›</button></div>';
+      // '날짜' 글자를 눌러도 ‹ 버튼이 눌리지 않게
+      box.addEventListener('click', function (e) { if (e.target === box) e.preventDefault(); });
+      var label = flt.closest('label') || flt;
+      label.parentNode.insertBefore(box, label.nextSibling);
+      var sel = box.querySelector('#rkDay');
+      sel.value = selDay;
+      sel.addEventListener('change', function () { selDay = sel.value; dayFilter(); });
+      // 표는 최근 날짜가 위 → '이전 날짜'는 목록에서 한 칸 아래
+      var move = function (step) {
+        var i = days.indexOf(selDay);
+        if (i < 0) i = step > 0 ? -1 : days.length;
+        i += step;
+        if (i < 0 || i >= days.length) return;
+        selDay = days[i]; sel.value = selDay; dayFilter();
+      };
+      box.querySelector('#rkDayPrev').addEventListener('click', function () { move(1); });
+      box.querySelector('#rkDayNext').addEventListener('click', function () { move(-1); });
+    }
+    var selEl = box.querySelector('#rkDay');
+    if (selEl.value !== selDay) selEl.value = selDay;
+
+    // 줄 거르기 + 합계 다시 계산
+    var n = 0, trips = 0, amt = 0;
+    rows.forEach(function (tr) {
+      var d = tr.children[0] ? tr.children[0].textContent.trim() : '';
+      var show = !selDay || d === selDay;
+      var want = show ? '' : 'none';
+      if (tr.style.display !== want) tr.style.display = want;
+      if (show && d) {
+        n++;
+        trips += num(tr.children[iTrips] && tr.children[iTrips].textContent);
+        amt += num(tr.children[iAmt] && tr.children[iAmt].textContent);
+      }
+    });
+
+    function setText(el, txt) {
+      if (!el) return;
+      if (!el.hasAttribute('data-rk-orig')) el.setAttribute('data-rk-orig', el.textContent);
+      var v = selDay ? txt : el.getAttribute('data-rk-orig');
+      if (el.textContent !== v) el.textContent = v;
+    }
+    var sumrow = table.querySelector('thead tr.sumrow');
+    if (sumrow) {
+      setText(cellAtCol(sumrow, 0), selDay + ' 합계 (' + n + '건)');
+      setText(cellAtCol(sumrow, iTrips), won(trips) + '회');
+      setText(cellAtCol(sumrow, iAmt), won(amt) + '원');
+    }
+    var foot = table.querySelector('tfoot tr');
+    if (foot) {
+      setText(cellAtCol(foot, 1), n + '건');
+      setText(cellAtCol(foot, iTrips), won(trips));
+      setText(cellAtCol(foot, iAmt), won(amt));
+    }
+    var row = flt.closest('.row');
+    var info = row && Array.prototype.filter.call(row.children, function (el) { return el.classList.contains('muted'); })[0];
+    if (info) {
+      if (!info.hasAttribute('data-rk-orig')) info.setAttribute('data-rk-orig', info.innerHTML);
+      var html = selDay ? n + '건 · 횟수 합 <b>' + won(trips) + '회</b> · 정산액 합 <b>' + won(amt) + '원</b>'
+                        : info.getAttribute('data-rk-orig');
+      if (info.innerHTML !== html) info.innerHTML = html;
+    }
+  }
+
   /* ---------- 실행 ---------- */
   function build(force) {
-    if (!document.querySelector('.dash-grid')) return;
-    addRank();
-    hideManagers();
-    updateMissing(force);
+    if (document.querySelector('.dash-grid')) {
+      addRank();
+      hideManagers();
+      updateMissing(force);
+    }
+    if (document.getElementById('flt')) dayFilter();
   }
 
   var queued = false, forceNext = false;
